@@ -60,53 +60,104 @@
   <div class="bottom-glow"></div>
   <div class="text-overlay"><h1>杨奇好</h1></div>
 
-  <!-- BGM — 多策略自动播放，手机/PC 全覆盖 -->
-  <audio id="bgm" src="yangqihao_bgm.m4a" loop preload="auto"></audio>
+  <!-- BGM — Web Audio API 方案，iOS/Android/PC 全覆盖 -->
   <script>
   (function(){
-    var bgm = document.getElementById('bgm');
-    bgm.volume = 0.6;
-    bgm.muted = false;
-    var played = false;
+    var AudioContext = window.AudioContext || window.webkitAudioContext;
+    if (!AudioContext) return;
 
-    function doPlay() {
-      if (played) return;
-      played = true;
-      // iOS 要求 play() 必须在用户手势的同步调用链里
-      bgm.play().then(function(){
-        bgm.muted = false;
-      }).catch(function(){
-        // 极少情况：play() 仍然失败（比如音频还没加载完），重试
-        bgm.load();
-        setTimeout(function(){ bgm.play().catch(function(){}); }, 300);
+    var ctx = new AudioContext();
+    var gainNode = ctx.createGain();
+    gainNode.gain.value = 0.6;
+    gainNode.connect(ctx.destination);
+
+    var sourceNode = null;
+    var audioBuffer = null;
+    var started = false;
+    var ctxUnlocked = false;
+
+    // 下载并解码音频
+    fetch('yangqihao_bgm.m4a')
+      .then(function(r){ return r.arrayBuffer(); })
+      .then(function(buf){ return ctx.decodeAudioData(buf); })
+      .then(function(decoded){
+        audioBuffer = decoded;
+        // 如果 ctx 已解锁（用户先摸了屏幕），立刻播
+        if (ctxUnlocked || ctx.state === 'running') {
+          startLoop();
+        }
+      })
+      .catch(function(err){
+        console.log('BGM load failed, retry with reload...');
+        // 部分浏览器对 m4a decode 有问题，用 audio 元素兜底
+        fallbackAudio();
       });
+
+    function createSource() {
+      if (sourceNode) { try { sourceNode.stop(); } catch(e){} }
+      sourceNode = ctx.createBufferSource();
+      sourceNode.buffer = audioBuffer;
+      sourceNode.loop = true;
+      sourceNode.connect(gainNode);
+      return sourceNode;
     }
 
-    // === 策略 1：直接自动播放 ===
-    bgm.play().then(function(){
-      played = true;
-    }).catch(function(){
-      // 静音播放再取消静音
-      bgm.muted = true;
-      bgm.play().then(function(){
-        bgm.muted = false;
-        played = true;
-      }).catch(function(){});
-    });
-
-    // === 策略 2：等用户交互（始终注册，兜底所有浏览器） ===
-    var events = ['touchstart','touchend','click','pointerdown','pointermove','keydown','scroll'];
-    function onInteract(e) {
-      doPlay();
-      events.forEach(function(ev){ document.removeEventListener(ev, onInteract); });
+    function startLoop() {
+      if (started || !audioBuffer) return;
+      started = true;
+      createSource().start(0);
     }
-    events.forEach(function(ev){ document.addEventListener(ev, onInteract, {passive:true}); });
 
-    // === 策略 3：页面从后台恢复时重试 ===
-    window.addEventListener('pageshow', function(){ if (!played) doPlay(); });
+    function unlock() {
+      if (ctx.state === 'suspended') {
+        ctxUnlocked = true;
+        ctx.resume().then(function(){
+          // 音频已经加载好了 → 立刻播
+          if (audioBuffer && !started) startLoop();
+        });
+      } else if (audioBuffer && !started) {
+        startLoop();
+      }
+    }
+
+    // 用户手势 → 解锁 AudioContext
+    var events = ['touchstart','touchend','click','pointerdown','keydown'];
+    function onGesture() {
+      unlock();
+      events.forEach(function(e){ document.removeEventListener(e, onGesture); });
+    }
+    events.forEach(function(e){ document.addEventListener(e, onGesture, {passive:true}); });
+
+    // 后台恢复
     document.addEventListener('visibilitychange', function(){
-      if (!document.hidden && !played) doPlay();
+      if (!document.hidden) unlock();
     });
+    window.addEventListener('pageshow', unlock);
+
+    // ===== 兜底：如果 Web Audio 解码失败，用 audio 元素 =====
+    function fallbackAudio() {
+      var a = document.createElement('audio');
+      a.src = 'yangqihao_bgm.m4a';
+      a.loop = true;
+      a.volume = 0.6;
+      a.preload = 'auto';
+      a.id = 'bgm-fallback';
+      document.body.appendChild(a);
+
+      function playAudio() {
+        a.play().catch(function(e){ console.log('audio fallback failed:', e); });
+      }
+
+      // 手势触发
+      var evs = ['touchstart','touchend','click','pointerdown','keydown'];
+      function gesturePlay() {
+        playAudio();
+        evs.forEach(function(e){ document.removeEventListener(e, gesturePlay); });
+      }
+      evs.forEach(function(e){ document.addEventListener(e, gesturePlay, {passive:true}); });
+      // 也试试直接播
+      a.play().catch(function(){});
+    }
   })();
   </script>
 
