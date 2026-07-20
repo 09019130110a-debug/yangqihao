@@ -60,28 +60,43 @@
   <div class="bottom-glow"></div>
   <div class="text-overlay"><h1>杨奇好</h1></div>
 
-  <!-- BGM — 自动播放 + 浏览器拦截兜底 -->
-  <audio id="bgm" src="yangqihao_bgm.m4a" loop></audio>
+  <!-- BGM — 多重策略自动播放 -->
+  <audio id="bgm" src="yangqihao_bgm.m4a" loop preload="auto"></audio>
   <script>
   (function(){
     var bgm = document.getElementById('bgm');
     bgm.volume = 0.6;
-    // 尝试直接播放
-    var playPromise = bgm.play();
-    if (playPromise !== undefined) {
-      playPromise.catch(function(){
-        // 浏览器拦截了，等用户第一次交互再播
-        function playOnce(){
-          bgm.play();
-          ['click','touchstart','pointerdown','keydown'].forEach(function(e){
-            document.removeEventListener(e, playOnce);
-          });
-        }
-        ['click','touchstart','pointerdown','keydown'].forEach(function(e){
-          document.addEventListener(e, playOnce);
-        });
-      });
+    var played = false;
+
+    function startBGM() {
+      if (played) return;
+      played = true;
+      bgm.muted = false;
+      bgm.play().catch(function(){});
     }
+
+    // 策略 1：直接播放
+    bgm.play().then(function(){
+      played = true;
+    }).catch(function(){
+      // 策略 2：静音播放后立刻取消静音（部分浏览器可行）
+      bgm.muted = true;
+      bgm.play().then(function(){
+        bgm.muted = false;
+        played = true;
+      }).catch(function(){
+        // 策略 3：等用户任何交互——包括鼠标移动
+        var events = ['pointermove','click','touchstart','pointerdown','keydown','scroll','wheel'];
+        function onInteract() {
+          startBGM();
+          events.forEach(function(e){ document.removeEventListener(e, onInteract); });
+        }
+        events.forEach(function(e){ document.addEventListener(e, onInteract, {passive:true}); });
+      });
+    });
+
+    // 策略 4：页面从 bfcache 恢复时重试
+    window.addEventListener('pageshow', function(){ if (!played) startBGM(); });
   })();
   </script>
 
